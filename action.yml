@@ -1,0 +1,46 @@
+name: "Auditly check"
+description: "Catch SOC 2 problems in Terraform and CloudFormation before they merge: public buckets, open admin ports, public or unencrypted databases."
+author: "Logethos"
+branding:
+  icon: "shield"
+  color: "blue"
+inputs:
+  paths:
+    description: "Files or folders to scan, separated by spaces or commas."
+    default: "."
+  terraform-plan:
+    description: "Optional: a `terraform show -json` file. Recommended when values come from variables or modules."
+    default: ""
+  exclude:
+    description: "Glob patterns to skip, e.g. 'examples/** test/**'."
+    default: ""
+  fail-on:
+    description: "Fail the job at this severity or above: critical, high, medium, or never."
+    default: "high"
+  comment:
+    description: "Comment the results on the pull request (uses github-token)."
+    default: "true"
+  github-token:
+    description: "Token used for the pull-request comment. Needs pull-requests: write."
+    default: ${{ github.token }}
+  api-key:
+    description: "Optional Auditly API key with the 'ci' scope (store it as a secret). Sends the findings, never your code, to Auditly as change-management evidence."
+    default: ""
+  api-url:
+    description: "Auditly API address."
+    default: "https://api.auditly.logethos.com"
+runs:
+  using: "composite"
+  steps:
+    - name: Auditly check
+      shell: bash
+      env:
+        INPUT_PATHS: ${{ inputs.paths }}
+        INPUT_TERRAFORM_PLAN: ${{ inputs.terraform-plan }}
+        INPUT_EXCLUDE: ${{ inputs.exclude }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_COMMENT: ${{ inputs.comment }}
+        INPUT_API_KEY: ${{ inputs.api-key }}
+        INPUT_API_URL: ${{ inputs.api-url }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: python3 "${{ github.action_path }}/auditly_check.py"
