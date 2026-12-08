@@ -82,17 +82,37 @@ class Scan:
 # --- a small HCL reader ------------------------------------------------------------------------
 
 _TOKEN = re.compile(r'''
-    (?P<ws>[ \t\r]+) | (?P<nl>\n) | (?P<comment>\#[^\n]*|//[^\n]*|/\*.*?\*/) |
-    (?P<heredoc><<-?(?P<tag>[A-Za-z_][A-Za-z0-9_]*)\n.*?\n[ \t]*(?P=tag)(?=\n|$)) |
+    (?P<ws>[ \t\r]+) | (?P<nl>\n) | (?P<comment>\#[^\n]*|//[^\n]*) |
     (?P<string>"(?:[^"\\]|\\.)*") | (?P<number>-?\d+(?:\.\d+)?(?![\w.])) |
     (?P<ident>[A-Za-z_][A-Za-z0-9_\-]*(?:\.[A-Za-z0-9_\-\*\[\]"]+)*) |
     (?P<punct>[{}\[\](),=:?<>!&|+*/%.-])
 ''', re.S | re.X)
 
 
+_HEREDOC_START = re.compile(r"<<-?([A-Za-z_][A-Za-z0-9_]*)\n")
+
+
 def _tokens(text: str):
+    """Block comments and heredocs are found with str.find / one forward search each, not a
+    backtracking regex: a crafted file full of unterminated `/*` or `<<EOF` can't make the scan
+    quadratic (Dec 2026 audit). An unterminated one runs to the end of the file."""
     pos, line = 0, 1
     while pos < len(text):
+        if text.startswith("/*", pos):
+            end = text.find("*/", pos + 2)
+            end = len(text) if end < 0 else end + 2
+            line += text.count("\n", pos, end)
+            pos = end
+            continue
+        h = _HEREDOC_START.match(text, pos)
+        if h:
+            close = re.compile(r"\n[ \t]*" + re.escape(h.group(1)) + r"(?=\n|$)").search(text, h.end() - 1)
+            end = len(text) if close is None else close.end()
+            value = text[pos:end]
+            yield ("heredoc", value, line)
+            line += value.count("\n")
+            pos = end
+            continue
         m = _TOKEN.match(text, pos)
         if m is None:
             yield ("other", text[pos], line)
@@ -476,19 +496,36 @@ def evaluate(r: Resource) -> list[Finding]:
 # --- files ---------------------------------------------------------------------------------------
 
 
+def _inside_workspace(path: str) -> bool:
+    """Not a symlink, and really inside the checkout: a pull request could otherwise add a link to
+    a file on the runner (credentials, the event payload) and have its values printed in the PR
+    comment (Dec 2026 audit)."""
+    if os.path.islink(path):
+        return False
+    workspace = os.environ.get("GITHUB_WORKSPACE")
+    if not workspace:  # run by hand outside Actions: any path you name, but still no links
+        return True
+    base, real = os.path.realpath(workspace), os.path.realpath(path)
+    return real == base or real.startswith(base + os.sep)
+
+
 def _walk(paths: list[str]):
     seen = 0
     for root in paths:
+        if not _inside_workspace(root):
+            continue
         if os.path.isfile(root):
             yield root
             continue
-        for dirpath, dirnames, filenames in os.walk(root):
+        for dirpath, dirnames, filenames in os.walk(root):  # never follows directory links
             dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
             for name in sorted(filenames):
                 seen += 1
                 if seen > MAX_FILES:
                     return
-                yield os.path.join(dirpath, name)
+                path = os.path.join(dirpath, name)
+                if _inside_workspace(path):
+                    yield path
 
 
 def scan_paths(paths: list[str], plan: str | None = None, exclude: list[str] | None = None) -> Scan:
@@ -563,6 +600,14 @@ def failed(findings: list[Finding], fail_on: str) -> bool:
     return any(SEVERITIES.index(f.severity) <= bar for f in findings)
 
 
+def _cell(text) -> str:
+    """Text from the repository (file and resource names, messages) made safe for one table cell:
+    no line breaks, pipes, backticks, HTML or @mentions can change the comment around it."""
+    t = "".join(ch for ch in str(text or "") if ch >= " " or ch == "\t").replace("\t", " ")
+    t = t.replace("|", "/").replace("`", "'").replace("<", "&lt;").replace(">", "&gt;").replace("@", "@\u200b")
+    return t[:300]
+
+
 def markdown(scan: Scan, findings: list[Finding], fail_on: str) -> str:
     lines = [MARKER, "### Auditly check: infrastructure code", ""]
     if not findings:
@@ -573,12 +618,12 @@ def markdown(scan: Scan, findings: list[Finding], fail_on: str) -> str:
                      + (f"; this check fails at **{fail_on}** or above." if fail_on != "never" else "."))
         lines += ["", "| Severity | Rule | Where | Resource | Problem |", "|---|---|---|---|---|"]
         for f in findings[:50]:
-            where = f"`{f.file}`" + (f" line {f.line}" if f.line else "")
-            lines.append(f"| {f.severity} | {f.rule} | {where} | `{f.resource}` | {f.message.replace('|', '/')} |")
+            where = f"`{_cell(f.file)}`" + (f" line {int(f.line)}" if f.line else "")
+            lines.append(f"| {f.severity} | {f.rule} | {where} | `{_cell(f.resource)}` | {_cell(f.message)} |")
         if len(findings) > 50:
             lines.append(f"| | | | | and {len(findings) - 50} more |")
     if scan.skipped:
-        lines += ["", "<details><summary>Not scanned</summary>", "", *[f"- {s}" for s in scan.skipped[:30]], "</details>"]
+        lines += ["", "<details><summary>Not scanned</summary>", "", *[f"- {_cell(s)}" for s in scan.skipped[:30]], "</details>"]
     lines += ["", "_Values from variables, locals or modules aren't resolved in `.tf` files; scan the plan JSON for those._"]
     return "\n".join(lines)
 
@@ -614,7 +659,10 @@ def comment(markdown_body: str, env: dict) -> str:
         return "not a pull request: comment skipped"
     api = env.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
     status, existing = _request("GET", f"{api}/repos/{repo}/issues/{number}/comments?per_page=100", token)
-    mine = next((c for c in existing or [] if isinstance(c, dict) and MARKER in str(c.get("body", ""))), None)
+    # Only a comment a bot wrote that STARTS with our marker is ours to update: anyone can paste the
+    # marker into a comment of their own (Dec 2026 audit).
+    mine = next((c for c in existing or [] if isinstance(c, dict) and str(c.get("body", "")).startswith(MARKER)
+                 and ((c.get("user") or {}).get("type") == "Bot")), None)
     if mine:
         status, _ = _request("PATCH", f"{api}/repos/{repo}/issues/comments/{mine['id']}", token, {"body": markdown_body})
     else:

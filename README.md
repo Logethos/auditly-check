@@ -27,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: logethos/auditly-check@v1
+      - uses: logethos/auditly-check@v1   # better: pin the full commit SHA (see "Run it safely")
         with:
           paths: infra
           fail-on: high
@@ -42,6 +42,20 @@ With a Terraform plan (most accurate, because variables and modules are resolved
         with:
           terraform-plan: plan.json
 ```
+
+## Run it safely
+
+- **Pin it to a commit**, not a tag, so the code that runs in your CI can't change under you:
+  `uses: logethos/auditly-check@<full commit SHA>  # v1.0.1`. Tags can be moved; a SHA can't.
+- **Keep `permissions` minimal**: `contents: read`, plus `pull-requests: write` only if you want the
+  comment. Never give the job secrets it doesn't need.
+- **Don't run `terraform plan` on pull requests from forks or people you don't trust.** `terraform
+  plan` runs code from the pull request (providers, `external` data sources, modules) with your cloud
+  credentials. For outside contributions, scan the `.tf` files only (the default), which reads them
+  as text and runs nothing.
+- The scan never follows symbolic links and, on a GitHub runner, never reads outside the checkout, so a
+  pull request can't point it at a file elsewhere on the runner. File and resource names from the
+  repository are escaped in the comment, and the action only ever edits the comment it wrote itself.
 
 ## What it reads, and what it doesn't
 
