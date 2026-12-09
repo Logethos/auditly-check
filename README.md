@@ -1,6 +1,6 @@
 # Auditly check
 
-A pull-request guard for infrastructure code, from [Auditly](https://logethos.com/auditly) by Logethos.
+A pull-request guard for infrastructure code, from [Auditly](https://logethos.com/products/auditly/) by Logethos.
 It flags, before they merge, the settings Auditly's SOC 2 checks would flag in your live accounts:
 
 | Rule | Severity | What it catches |
@@ -46,7 +46,7 @@ With a Terraform plan (most accurate, because variables and modules are resolved
 ## Run it safely
 
 - **Pin it to a commit**, not a tag, so the code that runs in your CI can't change under you:
-  `uses: logethos/auditly-check@<full commit SHA>  # v1.0.1`. Tags can be moved; a SHA can't.
+  `uses: logethos/auditly-check@<full commit SHA>  # v1.0.2`. Tags can be moved; a SHA can't.
 - **Keep `permissions` minimal**: `contents: read`, plus `pull-requests: write` only if you want the
   comment. Never give the job secrets it doesn't need.
 - **Don't run `terraform plan` on pull requests from forks or people you don't trust.** `terraform

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Auditly check: a pull-request guard for infrastructure code (Auditly C-M23, D112).
+"""Auditly check: a pull-request guard for infrastructure code.
 
 Scans Terraform (`*.tf`, or a `terraform show -json` plan) and CloudFormation (JSON, and YAML when
 PyYAML is installed) for the settings Auditly's SOC 2 checks flag in a live account: public S3
@@ -27,9 +27,11 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
-VERSION = "1.0.0"
+VERSION = "1.0.2"
 MARKER = "<!-- auditly-check -->"
 SEVERITIES = ("critical", "high", "medium", "low")
+RULES = ("IAC-S3-PUBLIC", "IAC-SG-OPEN", "IAC-RDS-PUBLIC", "IAC-RDS-UNENCRYPTED", "IAC-EBS-UNENCRYPTED", "IAC-GCS-PUBLIC",
+         "IAC-GCP-FW-OPEN", "IAC-SQL-PUBLIC")
 # Auditly's default `admin_ports` policy parameter (remote admin and database ports).
 ADMIN_PORTS = (22, 3389, 3306, 5432, 1433, 1521, 27017, 6379, 9200, 5601, 11211, 2375, 23, 21)
 OPEN_CIDRS = ("0.0.0.0/0", "::/0")
@@ -95,7 +97,7 @@ _HEREDOC_START = re.compile(r"<<-?([A-Za-z_][A-Za-z0-9_]*)\n")
 def _tokens(text: str):
     """Block comments and heredocs are found with str.find / one forward search each, not a
     backtracking regex: a crafted file full of unterminated `/*` or `<<EOF` can't make the scan
-    quadratic (Dec 2026 audit). An unterminated one runs to the end of the file."""
+    quadratic. An unterminated one runs to the end of the file."""
     pos, line = 0, 1
     while pos < len(text):
         if text.startswith("/*", pos):
@@ -499,7 +501,7 @@ def evaluate(r: Resource) -> list[Finding]:
 def _inside_workspace(path: str) -> bool:
     """Not a symlink, and really inside the checkout: a pull request could otherwise add a link to
     a file on the runner (credentials, the event payload) and have its values printed in the PR
-    comment (Dec 2026 audit)."""
+    comment."""
     if os.path.islink(path):
         return False
     workspace = os.environ.get("GITHUB_WORKSPACE")
@@ -611,7 +613,8 @@ def _cell(text) -> str:
 def markdown(scan: Scan, findings: list[Finding], fail_on: str) -> str:
     lines = [MARKER, "### Auditly check: infrastructure code", ""]
     if not findings:
-        lines.append(f"No SOC 2 problems found in {scan.files} file(s). :white_check_mark:")
+        lines.append(f"No issues found by Auditly's infrastructure-as-code checks ({len(RULES)} rules) in {scan.files} file(s). "
+                     "This is not a full SOC 2 check.")
     else:
         counts = {s: sum(1 for f in findings if f.severity == s) for s in SEVERITIES}
         lines.append(", ".join(f"**{n} {s}**" for s, n in counts.items() if n) + f" in {scan.files} file(s)"
@@ -660,7 +663,7 @@ def comment(markdown_body: str, env: dict) -> str:
     api = env.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
     status, existing = _request("GET", f"{api}/repos/{repo}/issues/{number}/comments?per_page=100", token)
     # Only a comment a bot wrote that STARTS with our marker is ours to update: anyone can paste the
-    # marker into a comment of their own (Dec 2026 audit).
+    # marker into a comment of their own.
     mine = next((c for c in existing or [] if isinstance(c, dict) and str(c.get("body", "")).startswith(MARKER)
                  and ((c.get("user") or {}).get("type") == "Bot")), None)
     if mine:
