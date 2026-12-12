@@ -1,7 +1,7 @@
 # Auditly check
 
 A pull-request guard for infrastructure code, from [Auditly](https://logethos.com/products/auditly/) by Logethos.
-It flags, before they merge, the settings Auditly's SOC 2 checks would flag in your live accounts:
+It flags, before they merge, eight of the most common settings Auditly's checks would flag in your live accounts:
 
 | Rule | Severity | What it catches |
 |---|---|---|
@@ -65,7 +65,7 @@ With a Terraform plan (most accurate, because variables and modules are resolved
 - **Terraform plan JSON** (`terraform show -json`): every resource being created or changed.
 - **CloudFormation:** JSON templates, and YAML templates when PyYAML is installed on the runner
   (`pip install pyyaml`). A template it can't read is listed under "Not scanned", never skipped silently.
-- It runs entirely in your CI with the Python standard library. Your code is never sent anywhere.
+- It runs entirely in your CI with the Python standard library. Your code is never sent to Auditly. Without `api-key`, nothing leaves your CI except the pull-request comment; with it, only the findings listed below are sent.
 
 ## Sending results to Auditly
 

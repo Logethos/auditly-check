@@ -1,5 +1,5 @@
 name: "Auditly check"
-description: "Catch SOC 2 problems in Terraform and CloudFormation before they merge: public buckets, open admin ports, public or unencrypted databases."
+description: "Flag public buckets, open admin ports and public or unencrypted databases in Terraform and CloudFormation before they merge."
 author: "Logethos"
 branding:
   icon: "shield"
